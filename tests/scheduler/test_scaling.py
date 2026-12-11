@@ -25,7 +25,7 @@ from scaler.config.common.policy import (
 )
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
-from scaler.config.constants import NO_LIMIT
+from scaler.config.constants import NO_LIMIT, SCALING_POLICY_WATERFALL_RATIO
 from scaler.config.defaults import (
     DEFAULT_CLIENT_TIMEOUT_SECONDS,
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -37,7 +37,6 @@ from scaler.config.defaults import (
     DEFAULT_TRIM_MEMORY_THRESHOLD_BYTES,
     DEFAULT_WORKER_DEATH_TIMEOUT,
     DEFAULT_WORKER_TIMEOUT_SECONDS,
-    TASKS_PER_WORKER,
 )
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.types.address import AddressConfig
@@ -344,7 +343,7 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
         ).get_scaling_commands
         self.task_controller._task_id_to_task = {
             task_id: _create_mock_task(task_id)
-            for task_id in (TaskID.generate_task_id() for _ in range(3 * TASKS_PER_WORKER))
+            for task_id in (TaskID.generate_task_id() for _ in range(3 * SCALING_POLICY_WATERFALL_RATIO))
         }
         self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
         await self.controller.on_heartbeat(source, _create_worker_manager_heartbeat(old_id))

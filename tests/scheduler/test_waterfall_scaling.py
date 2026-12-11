@@ -6,8 +6,7 @@ from typing import Dict, List, Optional, Tuple
 from typing_extensions import override
 
 from scaler.config.common.policy import CapabilityAllocationConfig, WaterfallManagerConfig, WaterfallScalingConfig
-from scaler.config.constants import NO_LIMIT
-from scaler.config.defaults import TASKS_PER_WORKER
+from scaler.config.constants import NO_LIMIT, SCALING_POLICY_WATERFALL_RATIO
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.waterfall import (
@@ -15,7 +14,6 @@ from scaler.scheduler.policies.scaling.waterfall import (
     _Tier,
     allocate,
     lower_priority_tier_above_floor,
-    target_worker_count,
 )
 from scaler.scheduler.policies.utility import create_allocation_policy, create_scaling_policy
 from scaler.scheduler.types import WorkerManagerInfo
@@ -61,7 +59,7 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
                 setattr(rule, field, 3)
         self.rules.clear()
         advertised = {self.manager_id_a: NO_LIMIT, self.manager_id_b: NO_LIMIT}
-        desired = _desired_by_manager(self.policy, 11 * TASKS_PER_WORKER, advertised)
+        desired = _desired_by_manager(self.policy, 11 * SCALING_POLICY_WATERFALL_RATIO, advertised)
         self.assertEqual(desired, {self.manager_id_a: 10, self.manager_id_b: 1})
 
     def test_unknown_manager_emits_no_commands(self) -> None:
@@ -191,7 +189,7 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
         }
         policy = WaterfallScalingPolicy(rules)
         advertised = {self.manager_id_a: 10, self.manager_id_b: 10}
-        desired = _desired_by_manager(policy, 10 * TASKS_PER_WORKER, advertised)
+        desired = _desired_by_manager(policy, 10 * SCALING_POLICY_WATERFALL_RATIO, advertised)
         self.assertEqual(desired, {self.manager_id_a: 0, self.manager_id_b: 10})
 
     def test_lower_priority_drains_first(self) -> None:
@@ -378,13 +376,6 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
         self.assertEqual(_generic_request(commands_b[0]).taskConcurrency, 3)
 
 
-class TestTargetWorkerCount(unittest.TestCase):
-    def test_one_worker_per_ten_tasks_rounded_up(self) -> None:
-        for task_count, target in ((0, 0), (1, 1), (10, 1), (11, 2), (200, 20)):
-            with self.subTest(task_count=task_count):
-                self.assertEqual(target_worker_count(task_count), target)
-
-
 class TestAllocate(unittest.TestCase):
     """Floors count as supply first; the rest of the target fills tiers above their floors in priority order."""
 
@@ -473,7 +464,9 @@ class TestWaterfallFloor(unittest.TestCase):
             }
         )
         managers = {manager_id_native: 8, manager_id_cloud: 100}
-        desired = _desired_by_manager(policy, task_count=20 * TASKS_PER_WORKER, advertised_max_by_manager=managers)
+        desired = _desired_by_manager(
+            policy, task_count=20 * SCALING_POLICY_WATERFALL_RATIO, advertised_max_by_manager=managers
+        )
         self.assertEqual(desired, {manager_id_native: 8, manager_id_cloud: 12})
 
     def test_a_floor_is_clamped_to_the_advertised_maximum(self) -> None:
@@ -692,7 +685,7 @@ class TestWaterfallConfig(unittest.TestCase):
         advertised = {native: 3, cloud: NO_LIMIT}
         for target, local, overflow in ((0, 1, 0), (1, 1, 0), (5, 3, 2), (8, 3, 4)):
             with self.subTest(target=target):
-                desired = _desired_by_manager(policy, target * TASKS_PER_WORKER, advertised)
+                desired = _desired_by_manager(policy, target * SCALING_POLICY_WATERFALL_RATIO, advertised)
                 self.assertEqual(desired, {native: local, cloud: overflow})
 
     def test_empty_manager_id_is_refused(self) -> None:
