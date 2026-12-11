@@ -118,6 +118,14 @@ class TestVanillaScalingPolicy(unittest.TestCase):
 
                 self.assertEqual(request.taskConcurrency, 6)
 
+    def test_tasks_with_capabilities_do_not_ask_for_generic_workers(self) -> None:
+        """A generic worker cannot run a task that needs a capability, so such a task asks for no worker."""
+        task_id = TaskID.generate_task_id()
+        tasks = {task_id: _create_mock_task(task_id, "gpu")}
+        request = self._single_request(tasks, {}, WorkerManagerID(b"mgr"), [])
+
+        self.assertEqual(request.taskConcurrency, 0)
+
 
 class TestRatioTarget(unittest.TestCase):
     """A manager grows by one above 10 tasks per worker, holds in band, and shrinks below 1 task per worker."""
@@ -319,7 +327,7 @@ class TestVanillaDeclarativeEquivalents(unittest.TestCase):
         self.assertEqual(requests[0].taskConcurrency, 5)
 
 
-def _create_mock_task(task_id: TaskID) -> Task:
+def _create_mock_task(task_id: TaskID, *capabilities: str) -> Task:
     client_id = ClientID.generate_client_id()
     return Task(
         taskId=task_id,
@@ -327,7 +335,7 @@ def _create_mock_task(task_id: TaskID) -> Task:
         metadata=b"",
         funcObjectId=ObjectID.generate_object_id(client_id),
         functionArgs=[],
-        capabilities=[],
+        capabilities=list(capabilities),
     )
 
 
