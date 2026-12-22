@@ -1,9 +1,14 @@
 import unittest
+from unittest.mock import patch
 
 from typing_extensions import override
 
+from scaler.scheduler.policies.scaling.estimators import load_average, target_load
 from scaler.scheduler.policies.scaling.estimators.incremental_ratio import IncrementalRatioEstimator
+from scaler.scheduler.policies.scaling.estimators.load_average import LoadAverageEstimator
+from scaler.scheduler.policies.scaling.estimators.mixins import ScalingEstimator
 from scaler.scheduler.policies.scaling.estimators.ratio import RatioEstimator
+from scaler.scheduler.policies.scaling.estimators.target_load import TargetLoadEstimator
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.identifiers import WorkerManagerID
 
@@ -153,6 +158,98 @@ class TestIncrementalRatioEstimator(unittest.TestCase):
     def test_before_update_returns_zero(self) -> None:
         """estimate() before any update() returns 0."""
         self.assertEqual(self.estimator.estimate(), 0)
+
+
+class TestWindowedEstimators(unittest.TestCase):
+    WINDOW_SECONDS = 60
+    TARGET_SETTLING_WINDOWS = 10
+
+    @override
+    def setUp(self) -> None:
+        self._second = 0
+        for module in (load_average, target_load):
+            clock = patch.object(module, "monotonic", lambda: self._second)
+            clock.start()
+            self.addCleanup(clock.stop)
+
+        self._estimators = (
+            LoadAverageEstimator(window_seconds=self.WINDOW_SECONDS),
+            TargetLoadEstimator(window_seconds=self.WINDOW_SECONDS, target_load=0.8),
+        )
+
+    def _run(self, estimator: ScalingEstimator, n_tasks: int, n_workers: int, updates: int) -> int:
+        for _ in range(updates):
+            estimator.update(ClusterState(n_tasks=n_tasks, n_workers=n_workers, n_draining_workers=0))
+            n_workers = estimator.estimate()
+            self._second += 1
+        return n_workers
+
+    def test_load_average_converges_in_one_window(self) -> None:
+        """Sustained demand needs one worker per task regardless of the initial worker count."""
+        for tasks, starts in ((15, (0, 2, 40)), (1, (1, 2))):
+            for workers in starts:
+                with self.subTest(tasks=tasks, workers=workers):
+                    estimator = LoadAverageEstimator(window_seconds=self.WINDOW_SECONDS)
+                    self.assertEqual(self._run(estimator, tasks, workers, self.WINDOW_SECONDS + 1), tasks)
+
+    def test_target_load_settles_and_holds(self) -> None:
+        """The worker count stays at one acceptable value for a full window after settling."""
+        settling_seconds = self.TARGET_SETTLING_WINDOWS * self.WINDOW_SECONDS
+        for tasks, target, starts, acceptable in (
+            (15, 0.8, (0, 2, 40), (18, 19)),
+            (15, 0.5, (0, 2, 40), (29, 30)),
+            (1, 0.8, (1, 2), (1, 2)),
+        ):
+            for workers in starts:
+                with self.subTest(tasks=tasks, target=target, workers=workers):
+                    estimator = TargetLoadEstimator(window_seconds=self.WINDOW_SECONDS, target_load=target)
+                    settled = self._run(estimator, tasks, workers, settling_seconds + 1)
+                    self.assertIn(settled, acceptable)
+                    for _ in range(self.WINDOW_SECONDS):
+                        workers = self._run(estimator, tasks, settled, updates=1)
+                        self.assertEqual(workers, settled)
+
+    def test_initial_idle_returns_zero(self) -> None:
+        """No workers are requested before the first update or for an idle cluster."""
+        for estimator in self._estimators:
+            with self.subTest(estimator=type(estimator).__name__):
+                self.assertEqual(estimator.estimate(), 0)
+                self.assertEqual(self._run(estimator, n_tasks=0, n_workers=10, updates=1), 0)
+
+    def test_cold_start_requests_one_worker(self) -> None:
+        """One task requests one worker on startup and after a full idle window."""
+        for estimator in self._estimators:
+            with self.subTest(estimator=type(estimator).__name__):
+                self.assertEqual(self._run(estimator, n_tasks=1, n_workers=0, updates=1), 1)
+                self.assertEqual(self._run(estimator, n_tasks=0, n_workers=1, updates=self.WINDOW_SECONDS + 1), 0)
+                self.assertEqual(self._run(estimator, n_tasks=1, n_workers=0, updates=1), 1)
+
+    def test_idle_window_releases_worker(self) -> None:
+        """Three idle seconds retain the worker, but a full idle window releases it."""
+        brief_idle_seconds = 3
+        for estimator in self._estimators:
+            with self.subTest(estimator=type(estimator).__name__):
+                workers = self._run(estimator, n_tasks=1, n_workers=1, updates=self.WINDOW_SECONDS)
+                self.assertEqual(workers, 1)
+                workers = self._run(estimator, n_tasks=0, n_workers=workers, updates=brief_idle_seconds + 1)
+                self.assertEqual(workers, 1)
+                self.assertEqual(self._run(estimator, 0, workers, self.WINDOW_SECONDS - brief_idle_seconds), 0)
+
+    def test_load_average_weights_elapsed_time(self) -> None:
+        """Extra observations do not change the average of 15 seconds at 20 tasks and 45 seconds at 4."""
+        estimator = LoadAverageEstimator(window_seconds=self.WINDOW_SECONDS)
+        for self._second in (0, 1, 3, 8, 14, 15, self.WINDOW_SECONDS):
+            tasks = 20 if self._second < 15 else 4
+            estimator.update(ClusterState(n_tasks=tasks, n_workers=0, n_draining_workers=0))
+
+        self.assertEqual(estimator.estimate(), 8)
+
+    def test_target_load_counts_draining_workers(self) -> None:
+        """The first estimate includes all four workers, even when two are draining."""
+        estimator = TargetLoadEstimator(window_seconds=self.WINDOW_SECONDS, target_load=0.8)
+        estimator.update(ClusterState(n_tasks=80, n_workers=4, n_draining_workers=2))
+
+        self.assertEqual(estimator.estimate(), 20)
 
 
 if __name__ == "__main__":
