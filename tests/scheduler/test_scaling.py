@@ -25,7 +25,7 @@ from scaler.config.common.policy import (
 )
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
-from scaler.config.constants import NO_LIMIT, SCALING_POLICY_WATERFALL_RATIO
+from scaler.config.constants import NO_LIMIT, SCALING_POLICY_RATIO
 from scaler.config.defaults import (
     DEFAULT_CLIENT_TIMEOUT_SECONDS,
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -54,8 +54,6 @@ from scaler.protocol.capnp import (
 from scaler.scheduler.controllers import worker_manager_controller
 from scaler.scheduler.controllers.worker_manager_controller import WorkerManagerController
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
-from scaler.scheduler.policies.scaling.vanilla import VanillaScalingPolicy
-from scaler.scheduler.policies.scaling.waterfall import WaterfallScalingPolicy
 from scaler.scheduler.policies.utility import create_scaling_policy
 from scaler.scheduler.types import WorkerManagerInfo
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
@@ -290,7 +288,6 @@ class TestAtCapacityEmission(unittest.TestCase):
         policy = create_scaling_policy(
             WaterfallScalingConfig(managers={"mgr": WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
         )
-        # ceil(100/10) = 10; cap=10; desired=10 -> emits setDesired(10).
         tasks = {TaskID.generate_task_id(): _create_mock_task(TaskID.generate_task_id()) for _ in range(100)}
         manager_infos = {
             manager_id: WorkerManagerInfo(
@@ -335,15 +332,16 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
         source = b"mgr-src"
         old_id = WorkerManagerID(b"old")
         new_id = WorkerManagerID(b"new")
-        self.scaling_policy.get_scaling_commands.side_effect = WaterfallScalingPolicy(
+        config = WaterfallScalingConfig(
             {
-                old_id: WaterfallManagerConfig(priority=1, max_task_concurrency=3),
-                new_id: WaterfallManagerConfig(priority=2, max_task_concurrency=3),
+                str(old_id): WaterfallManagerConfig(priority=1, max_task_concurrency=3),
+                str(new_id): WaterfallManagerConfig(priority=2, max_task_concurrency=3),
             }
-        ).get_scaling_commands
+        )
+        self.scaling_policy.get_scaling_commands.side_effect = create_scaling_policy(config).get_scaling_commands
         self.task_controller._task_id_to_task = {
             task_id: _create_mock_task(task_id)
-            for task_id in (TaskID.generate_task_id() for _ in range(3 * SCALING_POLICY_WATERFALL_RATIO))
+            for task_id in (TaskID.generate_task_id() for _ in range(3 * SCALING_POLICY_RATIO))
         }
         self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
         await self.controller.on_heartbeat(source, _create_worker_manager_heartbeat(old_id))
@@ -428,7 +426,7 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
     async def test_heartbeat_capacity_reaches_commands_and_status(self) -> None:
         """Zero capacity heart-beats prevent bootstrap, while positive and unlimited capacity allow it."""
         manager_id = WorkerManagerID(b"mgr")
-        controller = WorkerManagerController(MagicMock(), VanillaScalingPolicy({}))
+        controller = WorkerManagerController(MagicMock(), create_scaling_policy(VanillaScalingConfig()))
         binder = AsyncMock()
         task_controller = MagicMock()
         task_ids = [TaskID.generate_task_id() for _ in range(5)]
@@ -509,13 +507,13 @@ class TestManagerSnapshotsCountServingWorkers(unittest.IsolatedAsyncioTestCase):
     async def test_an_idle_waterfall_tier_does_not_replace_its_draining_workers(self) -> None:
         """A draining worker is not in a manager's worker count, so a holding tier keeps only its serving workers."""
         setup_logger()
-        scaling_policy = WaterfallScalingPolicy(
+        config = WaterfallScalingConfig(
             {
-                WorkerManagerID(b"burst"): WaterfallManagerConfig(priority=1, max_task_concurrency=20),
-                WorkerManagerID(b"warm"): WaterfallManagerConfig(priority=2, max_task_concurrency=8),
+                "burst": WaterfallManagerConfig(priority=1, max_task_concurrency=20),
+                "warm": WaterfallManagerConfig(priority=2, max_task_concurrency=8),
             }
         )
-        controller = WorkerManagerController(MagicMock(), scaling_policy)
+        controller = WorkerManagerController(MagicMock(), create_scaling_policy(config))
 
         # burst runs 3 workers, 2 of them draining; warm runs 2 serving workers, above its floor of 0
         workers_by_manager = {

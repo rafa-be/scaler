@@ -1,9 +1,9 @@
 import logging
 from typing import Dict, List, Tuple
 
-from scaler.config.constants import NO_LIMIT, SCALING_POLICY_CAPABILITY_RATIO
+from scaler.config.constants import NO_LIMIT
 from scaler.protocol.capnp import WorkerManagerCommand
-from scaler.scheduler.policies.scaling.estimators.ratio import RatioEstimator
+from scaler.scheduler.policies.scaling.estimators.mixins import ScalingEstimator
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command, forget_departed_managers
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
@@ -14,19 +14,13 @@ logger = logging.getLogger(__name__)
 
 
 class CapabilityScalingPolicy(ScalingPolicy):
-    """
-    A scaling policy that scales workers based on task-required capabilities.
+    """A scaling policy that scales workers based on task-required capabilities.
 
-    For each distinct capability set observed in pending tasks, the estimator computes a desired worker
-    count from a task-to-worker ratio. The desired counts are sent declaratively
-    via setDesiredTaskConcurrency; the worker manager is responsible for making it so.
-
-    Decisions depend only on the current observation. The last counts logged per manager are kept for
-    logging.
+    The last counts logged per manager are kept for logging.
     """
 
-    def __init__(self) -> None:
-        self._estimator = RatioEstimator(upper_task_ratio=SCALING_POLICY_CAPABILITY_RATIO)
+    def __init__(self, estimator: ScalingEstimator) -> None:
+        self._estimator = estimator
         self._logged_desired_by_manager: Dict[WorkerManagerID, Dict[FrozenCapabilities, int]] = {}
 
     def get_scaling_commands(

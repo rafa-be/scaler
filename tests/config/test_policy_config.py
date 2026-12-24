@@ -51,7 +51,7 @@ class TestPolicyConfig(unittest.TestCase):
             self.assertTrue(issubclass(member, ConfigClass))
 
     def test_parameterless_policies(self) -> None:
-        for policy in (EvenLoadAllocationConfig(), CapabilityAllocationConfig(), CapabilityScalingConfig()):
+        for policy in (EvenLoadAllocationConfig(), CapabilityAllocationConfig()):
             self.assertEqual(dataclasses.fields(policy), ())
 
     def test_static_defaults_and_global_count(self) -> None:
@@ -209,7 +209,7 @@ class TestPolicyCLI(unittest.TestCase):
         help_text = " ".join(output.getvalue().split())
         self.assertIn("--allocation-policy {even_load,capability}", help_text)
         self.assertIn("--scaling-policy {static,vanilla,waterfall,capability}", help_text)
-        self.assertNotRegex(help_text, r"--[\w-]*(manager|concurrency|priority)")
+        self.assertNotRegex(help_text, r"--[\w-]*(manager|concurrency|priority|estimator)")
 
 
 class TestPolicyTOML(unittest.TestCase):
@@ -263,6 +263,11 @@ class TestPolicyTOML(unittest.TestCase):
         config = _parse('allocation.policy = "capability"\nscaling.policy = "capability"')
         self.assertEqual(config.allocation, CapabilityAllocationConfig())
         self.assertEqual(config.scaling, CapabilityScalingConfig())
+
+    def test_both_launchers_read_the_estimator(self) -> None:
+        text = 'scaling.estimator = "target-load"'
+        self.assertEqual(_parse(text).scaling, VanillaScalingConfig(estimator="target-load"))
+        self.assertEqual(_parse_all(text).scheduler, _parse(text))
 
     def test_defaults(self) -> None:
         for text in ("", "[scheduler.allocation]\n[scheduler.scaling]"):

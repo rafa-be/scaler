@@ -6,6 +6,7 @@ from typing_extensions import override
 from scaler.config.constants import NO_LIMIT
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.vanilla import VanillaScalingPolicy
+from scaler.scheduler.policies.utility import create_estimator
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
 from scaler.utility.identifiers import WorkerID, WorkerManagerID
 
@@ -47,7 +48,7 @@ class TestVanillaScalingPolicyLogging(unittest.TestCase):
 
     @override
     def setUp(self) -> None:
-        self.policy = VanillaScalingPolicy({})
+        self.policy = VanillaScalingPolicy({}, create_estimator("incremental-ratio"))
         self.workers = [WorkerID(b"worker")]
 
     def __decide(self, task_count: int, worker_count: int) -> int:
@@ -78,7 +79,7 @@ class TestCapabilityScalingPolicyLogging(unittest.TestCase):
 
     @override
     def setUp(self) -> None:
-        self.policy = CapabilityScalingPolicy()
+        self.policy = CapabilityScalingPolicy(create_estimator("ratio"))
         self.workers = [WorkerID(b"worker")]
 
     def __decide(self, capabilities: set[str], task_count: int) -> None:
@@ -122,7 +123,7 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
         return {manager_id: _info(manager_id) for manager_id in manager_ids}
 
     def test_vanilla_forgets_a_manager_the_scheduler_no_longer_knows(self) -> None:
-        policy = VanillaScalingPolicy({})
+        policy = VanillaScalingPolicy({}, create_estimator("incremental-ratio"))
 
         # asks each manager for one more worker, which is what gets remembered
         policy.get_scaling_commands(
@@ -136,7 +137,7 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
         self.assertEqual(set(policy._logged_desired_by_manager), {OTHER_MANAGER_ID})
 
     def test_capability_forgets_a_manager_the_scheduler_no_longer_knows(self) -> None:
-        policy = CapabilityScalingPolicy()
+        policy = CapabilityScalingPolicy(create_estimator("ratio"))
 
         policy.get_scaling_commands(
             worker_manager_id=MANAGER_ID, cluster_state=_cluster_state(1, 0, self._infos(MANAGER_ID), {"gpu"})
@@ -150,7 +151,7 @@ class TestScalingPolicyForgetsDepartedManagers(unittest.TestCase):
         self.assertEqual(set(policy._logged_desired_by_manager), {OTHER_MANAGER_ID})
 
     def test_a_manager_still_heartbeating_is_kept(self) -> None:
-        policy = CapabilityScalingPolicy()
+        policy = CapabilityScalingPolicy(create_estimator("ratio"))
         known = self._infos(MANAGER_ID, OTHER_MANAGER_ID)
 
         policy.get_scaling_commands(worker_manager_id=MANAGER_ID, cluster_state=_cluster_state(1, 0, known, {"gpu"}))

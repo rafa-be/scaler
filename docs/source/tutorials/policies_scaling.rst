@@ -100,9 +100,8 @@ The scaling policy controls how worker capacity grows or shrinks.
 * ``vanilla`` (default)
 
   * General autoscaling for homogeneous clusters.
-  * Scale up when ``tasks / workers > 10``.
-  * Scale down when ``tasks / workers < 1``.
-  * ``workers`` counts active workers only: a draining worker takes no new task.
+  * Adds at most one worker per manager heartbeat.
+  * Estimates demand for tasks ignoring required capabilities.
   * The optional bounds keep each named worker manager within a range, see `Vanilla bounds`_.
 
 * ``capability``
@@ -110,12 +109,35 @@ The scaling policy controls how worker capacity grows or shrinks.
   * Capability-aware autoscaling for heterogeneous clusters.
   * Groups demand by capability and scales per capability group.
   * A worker manager serves a group when it offers every capability the group requires.
-  * Scale up when ``tasks / capable_workers > 5``.
-  * Scale down when ``tasks / capable_workers < 0.5``.
+  * Omits groups with no tasks.
 
 * ``waterfall``
 
   * Scales worker managers in priority order, see `Waterfall`_.
+
+.. _scaling-estimators:
+
+Scaling estimators
+------------------
+
+Set ``scaling.estimator`` in TOML to choose how the policy estimates worker demand.
+The example smooths bursts of generic tasks, which require no capabilities.
+
+.. code-block:: toml
+
+    [scheduler]
+    scaling.policy = "vanilla"
+    scaling.estimator = "load-average"
+
+* ``incremental-ratio`` (default for ``vanilla``) adds one worker above 10 tasks per serving worker and shrinks below 1.
+  Draining workers do not count toward this ratio.
+* ``ratio`` (default for ``capability`` and ``waterfall``) requests one worker per 5 tasks, rounded up per group.
+* ``load-average`` averages the number of outstanding tasks over 180 seconds, weighted by elapsed time.
+* ``target-load`` smooths worker demand over 60 seconds toward a target of 0.8 tasks per worker.
+
+At the moment, only ``ratio`` supports nonempty capability sets.
+
+The other estimators raise ``NotImplementedError`` when a policy requests a capability set.
 
 Static counts
 -------------
@@ -304,5 +326,4 @@ Behavior and limits
 
 * Waterfall does not change the allocation policy. The default is ``even_load``.
   Set ``allocation.policy = "capability"`` under ``[scheduler]`` to match tasks to workers by capability.
-* Ratio thresholds are fixed at ``10`` for scale-up and ``1`` for scale-down.
-* Threshold values are not runtime-configurable.
+* The estimator sets demand before waterfall applies floors and tier limits, see `Scaling estimators`_.

@@ -1,13 +1,9 @@
 import logging
 from typing import Dict, List, Mapping
 
-from scaler.config.constants import (
-    NO_LIMIT,
-    SCALING_POLICY_INCREMENTAL_LOWER_RATIO,
-    SCALING_POLICY_INCREMENTAL_UPPER_RATIO,
-)
+from scaler.config.constants import NO_LIMIT
 from scaler.protocol.capnp import WorkerManagerCommand
-from scaler.scheduler.policies.scaling.estimators.incremental_ratio import IncrementalRatioEstimator
+from scaler.scheduler.policies.scaling.estimators.mixins import ScalingEstimator
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command, forget_departed_managers
@@ -19,18 +15,14 @@ logger = logging.getLogger(__name__)
 
 class VanillaScalingPolicy(ScalingPolicy):
     """
-    Scaling policy that scales workers based on task-to-worker ratio.
+    Scale from generic demand, adding at most one worker per heartbeat.
 
-    Decisions depend only on the current observation. The last count logged per manager is kept for logging.
     Each manager's count is kept within its bounds; a manager without bounds ranges from 0 to its advertised maximum.
     """
 
-    def __init__(self, bounds: Dict[WorkerManagerID, WorkerManagerBounds]) -> None:
+    def __init__(self, bounds: Dict[WorkerManagerID, WorkerManagerBounds], estimator: ScalingEstimator) -> None:
         self._bounds = bounds
-        self._estimator = IncrementalRatioEstimator(
-            lower_task_ratio=SCALING_POLICY_INCREMENTAL_LOWER_RATIO,
-            upper_task_ratio=SCALING_POLICY_INCREMENTAL_UPPER_RATIO,
-        )
+        self._estimator = estimator
         self._logged_desired_by_manager: Dict[WorkerManagerID, int] = {}
 
     def get_scaling_commands(

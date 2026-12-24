@@ -1,5 +1,5 @@
 import dataclasses
-from typing import ClassVar, Dict, Optional, Union
+from typing import ClassVar, Dict, Literal, Optional, Union, get_args
 
 from scaler.config.config_class import ConfigClass
 
@@ -15,6 +15,8 @@ class CapabilityAllocationConfig(ConfigClass):
 
 
 AllocationUnion = Union[EvenLoadAllocationConfig, CapabilityAllocationConfig]
+
+EstimatorName = Literal["load-average", "target-load", "incremental-ratio", "ratio"]
 
 
 @dataclasses.dataclass
@@ -55,8 +57,10 @@ class VanillaScalingConfig(ConfigClass):
     _tag: ClassVar[str] = "vanilla"
 
     managers: Optional[Dict[str, VanillaManagerConfig]] = None
+    estimator: EstimatorName = dataclasses.field(default="incremental-ratio")
 
     def __post_init__(self) -> None:
+        _validate_estimator(self.estimator)
         if self.managers is not None:
             _validate_managers(self.managers, VanillaManagerConfig)
 
@@ -78,8 +82,10 @@ class WaterfallScalingConfig(ConfigClass):
     _tag: ClassVar[str] = "waterfall"
 
     managers: Dict[str, WaterfallManagerConfig]
+    estimator: EstimatorName = dataclasses.field(default="ratio")
 
     def __post_init__(self) -> None:
+        _validate_estimator(self.estimator)
         if not self.managers:
             raise ValueError("waterfall scaling requires at least one worker manager")
         _validate_managers(self.managers, WaterfallManagerConfig)
@@ -88,6 +94,11 @@ class WaterfallScalingConfig(ConfigClass):
 @dataclasses.dataclass
 class CapabilityScalingConfig(ConfigClass):
     _tag: ClassVar[str] = "capability"
+
+    estimator: EstimatorName = dataclasses.field(default="ratio")
+
+    def __post_init__(self) -> None:
+        _validate_estimator(self.estimator)
 
 
 ScalingUnion = Union[StaticScalingConfig, VanillaScalingConfig, WaterfallScalingConfig, CapabilityScalingConfig]
@@ -115,3 +126,9 @@ def _validate_managers(managers: object, manager_type: type[ConfigClass]) -> Non
             raise ValueError("worker manager ID must be a non-empty string")
         if not isinstance(manager, manager_type):
             raise ValueError(f"worker manager {manager_id!r} requires {manager_type.__name__}")
+
+
+def _validate_estimator(name: object) -> None:
+    choices = get_args(EstimatorName)
+    if not isinstance(name, str) or name not in choices:
+        raise ValueError(f"estimator must be one of {', '.join(choices)}, got {name!r}")

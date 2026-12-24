@@ -3,9 +3,10 @@ from typing import Dict, List, Optional
 
 from typing_extensions import override
 
+from scaler.config.common.policy import CapabilityScalingConfig
 from scaler.protocol.capnp import Task, WorkerHeartbeat, WorkerManagerCommand
-from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
+from scaler.scheduler.policies.utility import create_scaling_policy
 from scaler.scheduler.types import WorkerManagerInfo
 from scaler.utility.identifiers import ClientID, ObjectID, TaskID, WorkerID, WorkerManagerID
 from scaler.utility.logging.utility import setup_logger
@@ -17,7 +18,7 @@ class TestCapabilityScalingPolicy(unittest.TestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
-        self.policy = CapabilityScalingPolicy()
+        self.policy = create_scaling_policy(CapabilityScalingConfig())
 
     def _commands(
         self,
@@ -130,7 +131,7 @@ class TestCapabilityDeclarativeEquivalents(unittest.TestCase):
     @override
     def setUp(self) -> None:
         setup_logger()
-        self.policy = CapabilityScalingPolicy()
+        self.policy = create_scaling_policy(CapabilityScalingConfig())
 
     def test_drain_capset_when_no_tasks(self) -> None:
         """With 3 connected workers and no tasks, the policy emits setDesired with an

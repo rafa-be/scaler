@@ -322,6 +322,18 @@ Scheduler arguments
 
 ``waterfall`` requires at least one manager priority in TOML, for example ``scaling.managers.local.priority = 1``.
 
+Set ``scaling.estimator`` under ``[scheduler]`` in TOML only.
+Choose ``load-average``, ``target-load``, ``incremental-ratio`` (default for ``vanilla``) or ``ratio`` (default for ``capability`` and ``waterfall``).
+``static`` rejects this setting.
+Only ``ratio`` supports tasks that require capabilities.
+See :ref:`scaling-estimators` for details.
+
+.. code-block:: toml
+
+    [scheduler.scaling]
+    policy = "vanilla"
+    estimator = "load-average"
+
 .. list-table:: Logging options
    :header-rows: 1
 

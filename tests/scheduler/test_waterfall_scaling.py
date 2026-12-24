@@ -6,7 +6,7 @@ from typing import Dict, List, Optional, Tuple
 from typing_extensions import override
 
 from scaler.config.common.policy import CapabilityAllocationConfig, WaterfallManagerConfig, WaterfallScalingConfig
-from scaler.config.constants import NO_LIMIT, SCALING_POLICY_WATERFALL_RATIO
+from scaler.config.constants import NO_LIMIT, SCALING_POLICY_RATIO
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
 from scaler.scheduler.policies.scaling.waterfall import (
@@ -50,7 +50,7 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
             self.manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=10),
             self.manager_id_b: WaterfallManagerConfig(priority=2, max_task_concurrency=20),
         }
-        self.policy = WaterfallScalingPolicy(self.rules)
+        self.policy = _waterfall_policy(self.rules)
 
     def test_caller_cannot_change_priorities_or_bounds(self) -> None:
         rule = self.rules[self.manager_id_a]
@@ -59,7 +59,7 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
                 setattr(rule, field, 3)
         self.rules.clear()
         advertised = {self.manager_id_a: NO_LIMIT, self.manager_id_b: NO_LIMIT}
-        desired = _desired_by_manager(self.policy, 11 * SCALING_POLICY_WATERFALL_RATIO, advertised)
+        desired = _desired_by_manager(self.policy, 11 * SCALING_POLICY_RATIO, advertised)
         self.assertEqual(desired, {self.manager_id_a: 10, self.manager_id_b: 1})
 
     def test_unknown_manager_emits_no_commands(self) -> None:
@@ -96,8 +96,7 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
 
     def test_overflow_to_lower_priority_when_higher_at_capacity(self) -> None:
         """When higher priority is at full capacity, the overflow lands on lower-priority desired."""
-        # Many tasks (50) so total_desired = ceil(50/10) = 5 spread across managers.
-        tasks = _create_tasks(150)
+        tasks = _create_tasks(15 * SCALING_POLICY_RATIO)
         # manager_a is full so its capacity (10) is consumed; remainder (5) goes to manager_b.
         manager_infos = {
             self.manager_id_a: _create_worker_manager_info(self.manager_id_a, max_task_concurrency=10, worker_count=10),
@@ -108,7 +107,6 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
             worker_manager_id=self.manager_id_b, cluster_state=build_cluster_state(tasks, {}, manager_infos)
         )
 
-        # total_desired = ceil(150/10) = 15. Manager_a's cap is 10 -> consumed 10. Remaining for B = 5.
         self.assertEqual(_generic_request(commands_b[0]).taskConcurrency, 5)
 
     def test_higher_priority_offline_routes_load_to_lower(self) -> None:
@@ -126,8 +124,8 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
     def test_online_unlimited_higher_priority_absorbs_all_demand(self) -> None:
         """An online unlimited manager absorbs demand before lower-priority managers."""
         rules = {**self.rules, self.manager_id_a: WaterfallManagerConfig(priority=1)}
-        policy = WaterfallScalingPolicy(rules)
-        tasks = _create_tasks(100)  # target = ceil(100/10) = 10
+        policy = _waterfall_policy(rules)
+        tasks = _create_tasks(10 * SCALING_POLICY_RATIO)
         manager_infos = {
             self.manager_id_a: _create_worker_manager_info(self.manager_id_a, max_task_concurrency=NO_LIMIT),
             self.manager_id_b: _create_worker_manager_info(self.manager_id_b, max_task_concurrency=20),
@@ -143,8 +141,8 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
     def test_absent_manager_remains_excluded(self) -> None:
         """A manager missing from cluster_state.managers contributes no capacity, unlike an online unlimited one."""
         rules = {**self.rules, self.manager_id_a: WaterfallManagerConfig(priority=1)}
-        policy = WaterfallScalingPolicy(rules)
-        tasks = _create_tasks(50)  # target = 5
+        policy = _waterfall_policy(rules)
+        tasks = _create_tasks(5 * SCALING_POLICY_RATIO)
         manager_infos = {self.manager_id_b: _create_worker_manager_info(self.manager_id_b, max_task_concurrency=20)}
 
         commands_b = policy.get_scaling_commands(
@@ -168,8 +166,8 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
     def test_max_task_concurrency_clamps_via_heartbeat(self) -> None:
         """The manager's heartbeat-reported maxTaskConcurrency clamps its allocation."""
         rules = {self.manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=20)}
-        policy = WaterfallScalingPolicy(rules)
-        tasks = _create_tasks(50)
+        policy = _waterfall_policy(rules)
+        tasks = _create_tasks(5 * SCALING_POLICY_RATIO)
         manager_infos = {
             self.manager_id_a: _create_worker_manager_info(self.manager_id_a, max_task_concurrency=3, worker_count=3)
         }
@@ -187,9 +185,9 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
             self.manager_id_b: WaterfallManagerConfig(priority=1, max_task_concurrency=10),
             self.manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=10),
         }
-        policy = WaterfallScalingPolicy(rules)
+        policy = _waterfall_policy(rules)
         advertised = {self.manager_id_a: 10, self.manager_id_b: 10}
-        desired = _desired_by_manager(policy, 10 * SCALING_POLICY_WATERFALL_RATIO, advertised)
+        desired = _desired_by_manager(policy, 10 * SCALING_POLICY_RATIO, advertised)
         self.assertEqual(desired, {self.manager_id_a: 0, self.manager_id_b: 10})
 
     def test_lower_priority_drains_first(self) -> None:
@@ -233,7 +231,7 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
         """A heartbeat from a worker manager whose ID is not in the waterfall rules
         receives no scaling commands at all (not even an empty setDesired)."""
         rules = {self.manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=10)}
-        policy = WaterfallScalingPolicy(rules)
+        policy = _waterfall_policy(rules)
         manager_id = WorkerManagerID(b"unknown")
         tasks = _create_tasks(5)
         manager_infos = {manager_id: _create_worker_manager_info(manager_id, max_task_concurrency=10)}
@@ -253,8 +251,8 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
             manager_id_nat: WaterfallManagerConfig(priority=1, max_task_concurrency=10),
             manager_id_ecs: WaterfallManagerConfig(priority=2, max_task_concurrency=20),
         }
-        policy = WaterfallScalingPolicy(rules)
-        tasks = _create_tasks(50)  # ceil(50/10) = 5; first manager absorbs all of it
+        policy = _waterfall_policy(rules)
+        tasks = _create_tasks(5 * SCALING_POLICY_RATIO)
         manager_infos = {
             manager_id_nat: _create_worker_manager_info(manager_id_nat, max_task_concurrency=10),
             manager_id_ecs: _create_worker_manager_info(manager_id_ecs, max_task_concurrency=20),
@@ -285,8 +283,7 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
             manager_id_nat2: WaterfallManagerConfig(priority=1, max_task_concurrency=10),
             manager_id_ecs: WaterfallManagerConfig(priority=2, max_task_concurrency=20),
         }
-        policy = WaterfallScalingPolicy(rules)
-        # 5 tasks -> total_desired = ceil(5/10) = 1. Chain absorbs the 1 at NAT|111 entirely.
+        policy = _waterfall_policy(rules)
         tasks = _create_tasks(5)
         manager_infos = {
             manager_id_nat1: _create_worker_manager_info(manager_id_nat1, max_task_concurrency=10, worker_count=10),
@@ -306,8 +303,7 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
         """With a small task count and many workers, the policy targets the ratio-based
         minimum and emits a setDesired with that smaller count to drain excess workers."""
         rules = {self.manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=20)}
-        policy = WaterfallScalingPolicy(rules)
-        # 5 tasks; ratio yields ceil(5/10) = 1 desired total.
+        policy = _waterfall_policy(rules)
         tasks = _create_tasks(5)
         manager_infos = {
             self.manager_id_a: _create_worker_manager_info(self.manager_id_a, max_task_concurrency=20, worker_count=10)
@@ -340,8 +336,8 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
     def test_unlimited_manager_with_rule_cap_keeps_the_finite_cap(self) -> None:
         """A finite rule cap on an unlimited manager remains that finite cap; the overflow spills lower."""
         rules = {**self.rules, self.manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=2)}
-        policy = WaterfallScalingPolicy(rules)
-        tasks = _create_tasks(50)  # target = 5
+        policy = _waterfall_policy(rules)
+        tasks = _create_tasks(5 * SCALING_POLICY_RATIO)
         manager_infos = {
             self.manager_id_a: _create_worker_manager_info(self.manager_id_a, max_task_concurrency=NO_LIMIT),
             self.manager_id_b: _create_worker_manager_info(self.manager_id_b, max_task_concurrency=20),
@@ -360,8 +356,8 @@ class TestWaterfallScalingPolicy(unittest.TestCase):
             self.manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=2),
             self.manager_id_b: WaterfallManagerConfig(priority=2),
         }
-        policy = WaterfallScalingPolicy(rules)
-        tasks = _create_tasks(50)  # target = 5
+        policy = _waterfall_policy(rules)
+        tasks = _create_tasks(5 * SCALING_POLICY_RATIO)
         manager_infos = {
             self.manager_id_a: _create_worker_manager_info(self.manager_id_a, max_task_concurrency=2),
             self.manager_id_b: _create_worker_manager_info(self.manager_id_b, max_task_concurrency=NO_LIMIT),
@@ -457,21 +453,19 @@ class TestWaterfallFloor(unittest.TestCase):
     def test_spill_through_the_policy(self) -> None:
         manager_id_native = WorkerManagerID(b"native")
         manager_id_cloud = WorkerManagerID(b"cloud")
-        policy = WaterfallScalingPolicy(
+        policy = _waterfall_policy(
             {
                 manager_id_native: WaterfallManagerConfig(priority=1, min_task_concurrency=8, max_task_concurrency=8),
                 manager_id_cloud: WaterfallManagerConfig(priority=2, max_task_concurrency=100),
             }
         )
         managers = {manager_id_native: 8, manager_id_cloud: 100}
-        desired = _desired_by_manager(
-            policy, task_count=20 * SCALING_POLICY_WATERFALL_RATIO, advertised_max_by_manager=managers
-        )
+        desired = _desired_by_manager(policy, task_count=20 * SCALING_POLICY_RATIO, advertised_max_by_manager=managers)
         self.assertEqual(desired, {manager_id_native: 8, manager_id_cloud: 12})
 
     def test_a_floor_is_clamped_to_the_advertised_maximum(self) -> None:
         manager_id_native = WorkerManagerID(b"native")
-        policy = WaterfallScalingPolicy(
+        policy = _waterfall_policy(
             {manager_id_native: WaterfallManagerConfig(priority=1, min_task_concurrency=8, max_task_concurrency=8)}
         )
         self.assertEqual(_desired_by_manager(policy, 0, {manager_id_native: 3}), {manager_id_native: 3})
@@ -482,7 +476,7 @@ class TestWaterfallFloor(unittest.TestCase):
         manager_infos = {manager_id: _create_worker_manager_info(manager_id, max_task_concurrency=NO_LIMIT)}
         for min_task_concurrency, expected in ((3, 3), (0, 0)):
             with self.subTest(min_task_concurrency=min_task_concurrency):
-                policy = WaterfallScalingPolicy(
+                policy = _waterfall_policy(
                     {manager_id: WaterfallManagerConfig(priority=1, min_task_concurrency=min_task_concurrency)}
                 )
                 commands = policy.get_scaling_commands(
@@ -493,7 +487,7 @@ class TestWaterfallFloor(unittest.TestCase):
     def test_a_floor_does_not_apply_to_capability_requests(self) -> None:
         """Only the generic request carries the floor; a capability request stays driven by demand."""
         manager_id_gpu = WorkerManagerID(b"gpu")
-        policy = WaterfallScalingPolicy(
+        policy = _waterfall_policy(
             {manager_id_gpu: WaterfallManagerConfig(priority=1, min_task_concurrency=4, max_task_concurrency=8)}
         )
         manager_infos = {
@@ -519,7 +513,7 @@ class TestWaterfallCapabilities(unittest.TestCase):
     def test_capable_manager_emits_capability_request(self) -> None:
         """A capable manager emits a per-capset DesiredTaskConcurrencyRequest with that capset."""
         manager_id = WorkerManagerID(b"manager_gpu")
-        policy = WaterfallScalingPolicy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
+        policy = _waterfall_policy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
         tasks = _create_tasks(1, capabilities={"gpu"})
         manager_infos = {manager_id: _create_worker_manager_info(manager_id, capabilities={"gpu"})}
 
@@ -534,7 +528,7 @@ class TestWaterfallCapabilities(unittest.TestCase):
     def test_incapable_manager_emits_no_capability_request(self) -> None:
         """A manager that can't satisfy a capset emits no request for that capset."""
         manager_id = WorkerManagerID(b"manager_cpu")
-        policy = WaterfallScalingPolicy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
+        policy = _waterfall_policy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
         tasks = _create_tasks(1, capabilities={"gpu"})
         manager_infos = {manager_id: _create_worker_manager_info(manager_id)}
 
@@ -552,7 +546,7 @@ class TestWaterfallCapabilities(unittest.TestCase):
             manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=10),
             manager_id_b: WaterfallManagerConfig(priority=2, max_task_concurrency=10),
         }
-        policy = WaterfallScalingPolicy(rules)
+        policy = _waterfall_policy(rules)
         tasks = _create_tasks(1, capabilities={"gpu"})
         manager_infos = {
             manager_id_a: _create_worker_manager_info(manager_id_a, capabilities={"gpu"}),
@@ -580,8 +574,8 @@ class TestWaterfallCapabilities(unittest.TestCase):
             manager_id_a: WaterfallManagerConfig(priority=1, max_task_concurrency=2),
             manager_id_b: WaterfallManagerConfig(priority=2, max_task_concurrency=10),
         }
-        policy = WaterfallScalingPolicy(rules)
-        tasks = _create_tasks(50, capabilities={"gpu"})
+        policy = _waterfall_policy(rules)
+        tasks = _create_tasks(5 * SCALING_POLICY_RATIO, capabilities={"gpu"})
         manager_infos = {
             manager_id_a: _create_worker_manager_info(manager_id_a, max_task_concurrency=2, capabilities={"gpu"}),
             manager_id_b: _create_worker_manager_info(manager_id_b, max_task_concurrency=10, capabilities={"gpu"}),
@@ -591,13 +585,12 @@ class TestWaterfallCapabilities(unittest.TestCase):
             worker_manager_id=manager_id_b, cluster_state=build_cluster_state(tasks, {}, manager_infos)
         )
 
-        # total_desired = ceil(50/10) = 5. manager_a cap=2 absorbs 2, manager_b allocates remaining 3.
         self.assertEqual(_capability_requests(commands_b[0]), [(frozenset({"gpu"}), 3)])
 
     def test_request_carries_only_required_capabilities(self) -> None:
         """The request excludes extra capabilities advertised by the manager."""
         manager_id = WorkerManagerID(b"mgr")
-        policy = WaterfallScalingPolicy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
+        policy = _waterfall_policy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
         tasks = _create_tasks(1, capabilities={"gpu", "nvlink"})
         manager_infos = {manager_id: _create_worker_manager_info(manager_id, capabilities={"gpu", "nvlink", "linux"})}
 
@@ -612,7 +605,7 @@ class TestWaterfallCapabilities(unittest.TestCase):
         unique capabilities, even when the cluster-wide task/worker ratio doesn't warrant
         scaling generic workers."""
         manager_id = WorkerManagerID(b"manager_a")
-        policy = WaterfallScalingPolicy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
+        policy = _waterfall_policy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
         # 3 generic + 1 gpu task; 3 workers running -> generic ratio is in band (no scale)
         # but a gpu request should still be emitted.
         generic_tasks = _create_tasks(3)
@@ -631,7 +624,7 @@ class TestWaterfallCapabilities(unittest.TestCase):
     def test_generic_capset_present_with_no_capability_tasks(self) -> None:
         """Tasks without capabilities produce a generic request with the ratio-derived allocation."""
         manager_id = WorkerManagerID(b"mgr")
-        policy = WaterfallScalingPolicy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
+        policy = _waterfall_policy({manager_id: WaterfallManagerConfig(priority=1, max_task_concurrency=10)})
         tasks = _create_tasks(5)
         manager_infos = {manager_id: _create_worker_manager_info(manager_id)}
 
@@ -643,7 +636,6 @@ class TestWaterfallCapabilities(unittest.TestCase):
         # The generic (empty capset) request is present.
         generic = _generic_request(commands[0])
         self.assertIsNotNone(generic)
-        # ceil(5/10) = 1 generic worker desired
         self.assertEqual(generic.taskConcurrency, 1)
         # No capability-specific requests since no capability tasks exist.
         self.assertEqual(_capability_requests(commands[0]), [])
@@ -656,14 +648,15 @@ class TestWaterfallCapabilities(unittest.TestCase):
             manager_id_a: WaterfallManagerConfig(priority=1),
             manager_id_b: WaterfallManagerConfig(priority=2, max_task_concurrency=10),
         }
-        policy = WaterfallScalingPolicy(rules)
+        policy = _waterfall_policy(rules)
         manager_infos = {
             manager_id_a: _create_worker_manager_info(
                 manager_id_a, max_task_concurrency=NO_LIMIT, capabilities={"gpu"}
             ),
             manager_id_b: _create_worker_manager_info(manager_id_b, max_task_concurrency=10, capabilities={"gpu"}),
         }
-        cluster_state = build_cluster_state(_create_tasks(50, capabilities={"gpu"}), {}, manager_infos)
+        tasks = _create_tasks(5 * SCALING_POLICY_RATIO, capabilities={"gpu"})
+        cluster_state = build_cluster_state(tasks, {}, manager_infos)
 
         commands_a = policy.get_scaling_commands(worker_manager_id=manager_id_a, cluster_state=cluster_state)
         self.assertEqual(_capability_requests(commands_a[0]), [(frozenset({"gpu"}), 5)])
@@ -685,7 +678,7 @@ class TestWaterfallConfig(unittest.TestCase):
         advertised = {native: 3, cloud: NO_LIMIT}
         for target, local, overflow in ((0, 1, 0), (1, 1, 0), (5, 3, 2), (8, 3, 4)):
             with self.subTest(target=target):
-                desired = _desired_by_manager(policy, target * SCALING_POLICY_WATERFALL_RATIO, advertised)
+                desired = _desired_by_manager(policy, target * SCALING_POLICY_RATIO, advertised)
                 self.assertEqual(desired, {native: local, cloud: overflow})
 
     def test_empty_manager_id_is_refused(self) -> None:
@@ -819,6 +812,13 @@ def _tier(
     priority: int = 1,
 ) -> _Tier:
     return _Tier(worker_manager_id, priority, max_task_concurrency, min_task_concurrency, worker_count)
+
+
+def _waterfall_policy(rules: Dict[WorkerManagerID, WaterfallManagerConfig]) -> WaterfallScalingPolicy:
+    config = WaterfallScalingConfig({str(manager_id): rule for manager_id, rule in rules.items()})
+    policy = create_scaling_policy(config)
+    assert isinstance(policy, WaterfallScalingPolicy)
+    return policy
 
 
 def _desired_by_manager(

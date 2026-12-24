@@ -3,9 +3,9 @@ import logging
 from typing import Dict, List, Mapping, Tuple
 
 from scaler.config.common.policy import WaterfallManagerConfig
-from scaler.config.constants import NO_LIMIT, SCALING_POLICY_WATERFALL_RATIO
+from scaler.config.constants import NO_LIMIT
 from scaler.protocol.capnp import WorkerManagerCommand
-from scaler.scheduler.policies.scaling.estimators.ratio import RatioEstimator
+from scaler.scheduler.policies.scaling.estimators.mixins import ScalingEstimator
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
@@ -27,7 +27,7 @@ class _Tier:
 
 
 class WaterfallScalingPolicy(ScalingPolicy):
-    """Stateless declarative scaling policy that cascades worker allocation across prioritized worker managers.
+    """Cascade worker allocation across prioritized worker managers.
 
     For each capability set, including the empty set, the policy computes a target worker count from task volume.
     It assigns workers to online managers in priority order, breaking ties by configuration order.
@@ -36,9 +36,9 @@ class WaterfallScalingPolicy(ScalingPolicy):
     participate in that capset's allocation chain.
     """
 
-    def __init__(self, rules: Mapping[WorkerManagerID, WaterfallManagerConfig]) -> None:
+    def __init__(self, rules: Mapping[WorkerManagerID, WaterfallManagerConfig], estimator: ScalingEstimator) -> None:
         self._rules = dict(sorted(rules.items(), key=lambda item: item[1].priority))
-        self._estimator = RatioEstimator(upper_task_ratio=SCALING_POLICY_WATERFALL_RATIO)
+        self._estimator = estimator
 
     def get_scaling_commands(
         self, worker_manager_id: WorkerManagerID, cluster_state: ClusterState

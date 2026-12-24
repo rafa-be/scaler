@@ -17,15 +17,17 @@ RESOURCE_CPU_MAX = 2**16 - 1
 # the monitor binds next to the scheduler unless configured otherwise
 DEFAULT_MONITOR_PORT_OFFSET = 2
 
-# vanilla scaling adds a worker above the upper tasks-per-worker ratio and shrinks below the lower one
+# incremental scaling adds a worker above the upper tasks-per-worker ratio and shrinks below the lower one
 SCALING_POLICY_INCREMENTAL_LOWER_RATIO = 1
 SCALING_POLICY_INCREMENTAL_UPPER_RATIO = 10
 
-# capability scaling asks one worker per this many tasks of a capability set
-SCALING_POLICY_CAPABILITY_RATIO = 5
+# tasks per worker for the ratio estimator
+SCALING_POLICY_RATIO = 5
 
-# waterfall scaling counts this many tasks as one worker's load when sizing the cluster
-SCALING_POLICY_WATERFALL_RATIO = 10
+SCALING_POLICY_LOAD_AVERAGE_WINDOW_SECONDS = 180
+
+SCALING_POLICY_TARGET_LOAD_WINDOW_SECONDS = 60
+SCALING_POLICY_TARGET_LOAD = 0.8
 
 # how often a worker manager's unit controller reconciles; it reads only state that messages wrote
 WORKER_MANAGER_UNIT_CONTROLLER_INTERVAL_SECONDS = 1
