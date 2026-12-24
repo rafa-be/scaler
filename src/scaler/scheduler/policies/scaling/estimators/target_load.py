@@ -1,6 +1,5 @@
 from collections import deque
 from math import isfinite, sqrt
-from statistics import fmean
 from time import monotonic
 from typing import Deque, Tuple
 
@@ -33,23 +32,36 @@ class TargetLoadEstimator(ScalingEstimator):
         n_tasks = counts.get(frozenset(), 0) if counts else cluster_state.n_tasks
         n_workers = cluster_state.n_workers
 
-        # Adds the new sample
+        # Adds a new sample (only if the worker target changes)
 
         if n_workers == 0:
             sample = 1.0 if n_tasks > 0 else 0.0
         else:
+            # The geometric mean of the current and ideal worker counts, damping abrupt scaling changes.
             sample = sqrt(n_tasks * n_workers / self._target_load)
 
-        self._samples.append((now, sample))
+        if self._samples and self._samples[-1][0] == now:
+            self._samples.pop()
+        if not self._samples or self._samples[-1][1] != sample:
+            self._samples.append((now, sample))
 
-        # Cleanup out of window samples
+        # Removes out of window samples
 
-        while now - self._samples[0][0] >= self._window_seconds:
+        window_start = now - self._window_seconds
+        while len(self._samples) > 1 and self._samples[1][0] <= window_start:
             self._samples.popleft()
 
-        # Average the historical load-weighted task count.
+        # Weights the estimates by elapsed time, not by sampling count.
 
-        target = round(fmean(value for _, value in self._samples))
+        worker_seconds = 0.0
+        end = now
+        for timestamp, value in reversed(self._samples):
+            start = max(timestamp, window_start)
+            worker_seconds += value * (end - start)
+            end = start
+
+        elapsed = now - end
+        target = round(worker_seconds / elapsed if elapsed > 0 else sample)
 
         if n_tasks > 0:
             self._desired = max(1, target)

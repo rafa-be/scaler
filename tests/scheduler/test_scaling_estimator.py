@@ -244,6 +244,37 @@ class TestWindowedEstimators(unittest.TestCase):
 
         self.assertEqual(estimator.estimate(), 8)
 
+    def test_target_load_weights_elapsed_time(self) -> None:
+        """Sparse and irregular heartbeats both give 15 seconds at 20 workers and 45 at 4."""
+        high = ClusterState(n_tasks=100, n_workers=4, n_draining_workers=0)
+        low = ClusterState(n_tasks=4, n_workers=4, n_draining_workers=0)
+        change_second = 30
+        for observations in ((0, change_second, 75), (0, 2, 11, 19, 24, 29, change_second, 37, 75)):
+            with self.subTest(observations=observations):
+                estimator = TargetLoadEstimator(window_seconds=self.WINDOW_SECONDS, target_load=1.0)
+                for self._second in observations:
+                    estimator.update(high if self._second < change_second else low)
+                self.assertEqual(estimator.estimate(), 8)
+
+    def test_target_load_startup_and_expiry(self) -> None:
+        """The latest initial target holds for 10 of the first 30 seconds and expires after a full idle window."""
+        estimator = TargetLoadEstimator(window_seconds=self.WINDOW_SECONDS, target_load=1.0)
+        idle = ClusterState(n_tasks=0, n_workers=1, n_draining_workers=0)
+        estimator.update(idle)
+        estimator.update(ClusterState(n_tasks=36, n_workers=1, n_draining_workers=0))
+        self.assertEqual(estimator.estimate(), 6)
+
+        idle_start = 10
+        self._second = idle_start
+        estimator.update(idle)
+        self.assertEqual(estimator.estimate(), 6)
+        self._second = 30
+        estimator.update(idle)
+        self.assertEqual(estimator.estimate(), 2)
+        self._second = idle_start + self.WINDOW_SECONDS
+        estimator.update(idle)
+        self.assertEqual(estimator.estimate(), 0)
+
     def test_target_load_counts_draining_workers(self) -> None:
         """The first estimate includes all four workers, even when two are draining."""
         estimator = TargetLoadEstimator(window_seconds=self.WINDOW_SECONDS, target_load=0.8)
